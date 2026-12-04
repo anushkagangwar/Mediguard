@@ -85,7 +85,7 @@ cron.schedule(
                 requireInteraction: true,
               },
               fcmOptions: {
-                link: "https://YOUR-NETLIFY-URL.netlify.app",
+                link: "https://phenomenal-truffle-d2521f.netlify.app/",
               },
             },
           };

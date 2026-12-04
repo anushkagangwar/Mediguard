@@ -15,27 +15,6 @@ export default function Dashboard() {
     fetchMedicines();
   }, []);
 
-//   const fetchCaregiver = async () => {
-//   try {
-//     const user = JSON.parse(
-//       localStorage.getItem("user")
-//     );
-
-//     if (!user) return;
-
-//     const res = await axios.get(
-//       `http://localhost:5000/api/caregiver/${user.id}`
-//     );
-
-//     console.log("Caregiver:", res.data);
-
-//     setCaregiver(res.data);
-//   } catch (err) {
-//     console.log(err);
-//     setCaregiver(null);
-//   }
-// };
-
 const fetchCaregiver = async () => {
   try {
     const user = JSON.parse(localStorage.getItem("user"));

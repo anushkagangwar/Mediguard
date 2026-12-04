@@ -119,7 +119,7 @@ cron.schedule(
               },
               fcmOptions: {
                 link:
-                  "https://YOUR-NETLIFY-DOMAIN.netlify.app",
+                  "https://phenomenal-truffle-d2521f.netlify.app/",
               },
             },
           });
