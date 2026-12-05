@@ -27,6 +27,7 @@ const app = express();
 const allowedOrigins = [
   "https://phenomenal-truffle-d2521f.netlify.app",
   "https://mediguard-pink.vercel.app",
+  "http://localhost:5173",
 ];
 
 app.use(cors({
@@ -50,10 +51,7 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-    origin: [
-      "https://mediguard-pink.vercel.app",
-      "https://phenomenal-truffle-d2521f.netlify.app",
-    ],
+    origin: allowedOrigins,
     methods: ["GET", "POST"],
   },
 });
