@@ -1,6 +1,9 @@
+
 import { useState, useEffect } from "react";
 import axios from "axios";
 import DashboardNavbar from "../components/DashboardNavbar";
+
+const API_URL = "https://mediguard-vgkt.onrender.com/api/caregiver";
 
 export default function Caregiver() {
   const [caregiver, setCaregiver] = useState({
@@ -11,21 +14,40 @@ export default function Caregiver() {
   });
 
   const [isEditing, setIsEditing] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const user = JSON.parse(localStorage.getItem("user"));
+  const user = JSON.parse(localStorage.getItem("user") || "null");
 
-  // ✅ FETCH CAREGIVER BY PATIENT ID (correct concept)
+  // Fetch saved caregiver details
   const fetchCaregiver = async () => {
+    if (!user?.id) {
+      console.error("Patient ID not found in localStorage");
+      return;
+    }
+
     try {
-      const res = await axios.get(
-        ` https://mediguard-vgkt.onrender.com/api/caregiver/${user.id}`
+      setIsLoading(true);
+
+      const response = await axios.get(
+        `${API_URL}/${user.id}`
       );
 
-      if (res.data) {
-        setCaregiver(res.data);
+      if (response.data) {
+        setCaregiver({
+          name: response.data.name || "",
+          relationship: response.data.relationship || "",
+          phone: response.data.phone || "",
+          email: response.data.email || "",
+        });
       }
     } catch (error) {
-      console.log("Fetch error:", error);
+      console.error(
+        "Fetch caregiver error:",
+        error.response?.data || error.message
+      );
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -33,101 +55,154 @@ export default function Caregiver() {
     fetchCaregiver();
   }, []);
 
+  // Handle input changes
   const handleChange = (e) => {
-    setCaregiver({
-      ...caregiver,
-      [e.target.name]: e.target.value,
-    });
+    const { name, value } = e.target;
+
+    setCaregiver((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
   };
 
-  // ✅ CREATE / UPDATE CAREGIVER
+  // Create or update caregiver
   const handleSave = async () => {
-  try {
-    // Save caregiver details
-    await axios.post(
-      " https://mediguard-vgkt.onrender.com/api/caregiver",
-      {
+    if (!user?.id) {
+      alert("Patient login information not found. Please login again.");
+      return;
+    }
+
+    if (
+      !caregiver.name.trim() ||
+      !caregiver.relationship.trim() ||
+      !caregiver.phone.trim() ||
+      !caregiver.email.trim()
+    ) {
+      alert("Please fill all caregiver details.");
+      return;
+    }
+
+    try {
+      setIsSaving(true);
+
+      const response = await axios.post(API_URL, {
         patientId: user.id,
-        name: caregiver.name,
-        relationship: caregiver.relationship,
-        phone: caregiver.phone,
-        email: caregiver.email,
-      }
-    );
+        name: caregiver.name.trim(),
+        relationship: caregiver.relationship.trim(),
+        phone: caregiver.phone.trim(),
+        email: caregiver.email.trim(),
+      });
 
-    // Create patient-caregiver link
-    await axios.post(
-     " https://mediguard-vgkt.onrender.com/api/patient-caregiver/link",
-      {
-        patientId: user.id,
-        caregiverEmail: caregiver.email,
-      }
-    );
+      console.log("Caregiver save response:", response.data);
 
-    alert("Caregiver saved successfully!");
+      alert(
+        response.data?.message ||
+        "Caregiver details saved successfully!"
+      );
 
-    setIsEditing(false);
+      setIsEditing(false);
+      await fetchCaregiver();
 
-    fetchCaregiver();
-  } catch (error) {
-    console.log(error);
-    alert("Failed to save caregiver");
-  }
-};
+    } catch (error) {
+      console.error("Save caregiver error:", error);
+      console.error("Backend response:", error.response?.data);
+
+      alert(
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        error.message ||
+        "Failed to save caregiver. Please try again."
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   return (
     <>
       <DashboardNavbar />
 
       <div className="caregiver-page">
-
         <div className="page-header">
           <h1>Caregiver</h1>
+          <p>Manage your caregiver contact details.</p>
         </div>
 
         <div className="caregiver-card">
-
-          {isEditing || !caregiver.name ? (
+          {isLoading ? (
+            <p>Loading caregiver details...</p>
+          ) : isEditing || !caregiver.name ? (
             <>
-              <label>Name</label>
+              <label htmlFor="caregiver-name">Name</label>
               <input
+                id="caregiver-name"
+                type="text"
                 name="name"
+                placeholder="Enter caregiver name"
                 value={caregiver.name}
                 onChange={handleChange}
               />
 
-              <label>Relationship</label>
+              <label htmlFor="caregiver-relationship">
+                Relationship
+              </label>
               <input
+                id="caregiver-relationship"
+                type="text"
                 name="relationship"
+                placeholder="e.g. Father, Mother, Brother"
                 value={caregiver.relationship}
                 onChange={handleChange}
               />
 
-              <label>Phone</label>
+              <label htmlFor="caregiver-phone">Phone</label>
               <input
+                id="caregiver-phone"
+                type="tel"
                 name="phone"
+                placeholder="Enter phone number"
                 value={caregiver.phone}
                 onChange={handleChange}
               />
 
-              <label>Email</label>
+              <label htmlFor="caregiver-email">Email</label>
               <input
+                id="caregiver-email"
+                type="email"
                 name="email"
+                placeholder="Enter caregiver email"
                 value={caregiver.email}
                 onChange={handleChange}
               />
 
-              <button onClick={handleSave} className="save-btn">
-                Save Caregiver
+              <button
+                onClick={handleSave}
+                className="save-btn"
+                disabled={isSaving}
+              >
+                {isSaving
+                  ? "Saving..."
+                  : caregiver.name
+                  ? "Update Caregiver"
+                  : "Save Caregiver"}
               </button>
             </>
           ) : (
             <>
               <h2>{caregiver.name}</h2>
 
-              <p>Relationship: {caregiver.relationship}</p>
-              <p>Phone: {caregiver.phone}</p>
-              <p>Email: {caregiver.email}</p>
+              <p>
+                <strong>Relationship:</strong>{" "}
+                {caregiver.relationship}
+              </p>
+
+              <p>
+                <strong>Phone:</strong> {caregiver.phone}
+              </p>
+
+              <p>
+                <strong>Email:</strong> {caregiver.email}
+              </p>
 
               <button
                 className="edit-btn"
@@ -137,7 +212,6 @@ export default function Caregiver() {
               </button>
             </>
           )}
-
         </div>
       </div>
     </>

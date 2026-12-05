@@ -1,37 +1,33 @@
 
-
-console.log("PatientCaregiver routes loaded");
-
 const express = require("express");
 
 const {
   linkCaregiver,
   getPatientsByCaregiver,
-   getDashboardPatient,
+  getDashboardPatient,
 } = require("../controllers/patientCaregiverController");
 
-console.log("linkCaregiver =", linkCaregiver);
+const authMiddleware = require("../middleware/authMiddleware");
 
 const router = express.Router();
 
+// All routes require authentication.
+router.use(authMiddleware);
+
 router.post("/link", linkCaregiver);
 
-// router.post("/link", (req, res) => {
-//   console.log("LINK ROUTE HIT");
-//   res.json({ success: true });
-// });
-
+// Caregiver ID is taken from authenticated user.
 router.get(
   "/caregiver/:caregiverId",
   getPatientsByCaregiver
 );
 
-
-
+// Keep existing test endpoint protected.
 router.get("/test", (req, res) => {
   res.send("Patient Caregiver Route Working");
 });
 
+// Caregiver ID is taken from authenticated user.
 router.get(
   "/dashboard/:caregiverId",
   getDashboardPatient

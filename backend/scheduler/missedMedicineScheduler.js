@@ -1,14 +1,78 @@
+
 const cron = require("node-cron");
 const Medicine = require("../models/Medicine");
 const User = require("../models/User");
 const Notification = require("../models/Notification");
-const admin = require("../firebaseAdmin");
-const { getIO } = require("../socket");
 const PatientCaregiver = require("../models/PatientCaregiver");
+const admin = require("../firebaseAdmin");
+const { emitToPatient } = require("../socket");
 
-// Runs every minute in IST
+const FRONTEND_URL = "https://phenomenal-truffle-d2521f.netlify.app/";
 
 console.log("🚀 missedMedicineScheduler loaded");
+
+function getCurrentISTMinutes() {
+  const parts = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+
+  const hour = Number(parts.find((p) => p.type === "hour").value);
+  const minute = Number(parts.find((p) => p.type === "minute").value);
+
+  return hour * 60 + minute;
+}
+
+async function sendPushNotification(user, payload) {
+  if (!user?.fcmToken) {
+    console.log(`No FCM token available for ${user?.email || "user"}`);
+    return false;
+  }
+
+  try {
+    await admin.messaging().send({
+      token: user.fcmToken,
+      notification: {
+        title: payload.title,
+        body: payload.body,
+      },
+      webpush: {
+        headers: { Urgency: "high" },
+        notification: {
+          title: payload.title,
+          body: payload.body,
+          icon: "/favicon.svg",
+          requireInteraction: true,
+        },
+        fcmOptions: { link: FRONTEND_URL },
+      },
+    });
+
+    console.log(`✅ Firebase notification sent to ${user.email}`);
+    return true;
+  } catch (error) {
+    console.error(
+      `❌ Firebase notification failed for ${user.email}:`,
+      error.code || error.message
+    );
+
+    if (
+      error.code === "messaging/registration-token-not-registered" ||
+      error.code === "messaging/invalid-registration-token"
+    ) {
+      await User.findByIdAndUpdate(user._id, {
+        $set: { fcmToken: "" },
+      });
+
+      console.log(`🧹 Invalid FCM token cleared for ${user.email}`);
+    }
+
+    return false;
+  }
+}
+
 cron.schedule(
   "* * * * *",
   async () => {
@@ -16,25 +80,13 @@ cron.schedule(
     console.log("Checking missed medicines...");
 
     try {
-      // IST TIME
-      const now = new Date();
-
-      const istTime = new Date(
-        now.toLocaleString("en-US", {
-          timeZone: "Asia/Kolkata",
-        })
-      );
-
-      const currentMinutes =
-        istTime.getHours() * 60 +
-        istTime.getMinutes();
+      const currentMinutes = getCurrentISTMinutes();
 
       console.log(
-        "Current IST Time:",
-        `${istTime.getHours()}:${istTime
-          .getMinutes()
-          .toString()
-          .padStart(2, "0")}`
+        "Current IST:",
+        `${Math.floor(currentMinutes / 60)}:${String(
+          currentMinutes % 60
+        ).padStart(2, "0")}`
       );
 
       const medicines = await Medicine.find({
@@ -42,181 +94,95 @@ cron.schedule(
         missedNotificationSent: false,
       });
 
-      console.log(
-        "Pending Medicines:",
-        medicines.length
-      );
+      console.log("Pending Medicines:", medicines.length);
 
       for (const medicine of medicines) {
-        const [hour, minute] = medicine.time
-          .split(":")
-          .map(Number);
+        try {
+          if (!medicine.time || !medicine.time.includes(":")) {
+            console.log("Invalid medicine time:", medicine._id);
+            continue;
+          }
 
-        const medicineMinutes = hour * 60 + minute;
+          const [hour, minute] = medicine.time.split(":").map(Number);
+          const medicineMinutes = hour * 60 + minute;
+          const difference = currentMinutes - medicineMinutes;
 
-        const difference =
-          currentMinutes - medicineMinutes;
+          if (difference < 1) {
+            continue;
+          }
 
-        // Change 1 to 30 if you want reminder after 30 mins
-        if (difference < 1) {
-          continue;
-        }
+          console.log("--------------------------------");
+          console.log("Missed Medicine:", medicine.name);
 
-        console.log("--------------------------------");
-        console.log(
-          "Missed Medicine:",
-          medicine.name
-        );
+          const patient = await User.findById(medicine.patientId);
 
-        const patient = await User.findById(
-          medicine.patientId
-        );
+          if (!patient) {
+            console.log("Patient not found:", medicine.patientId);
+            continue;
+          }
 
-        if (!patient) {
-          console.log("Patient not found");
-          continue;
-        }
+          medicine.status = "Missed";
+          medicine.missedNotificationSent = true;
+          await medicine.save();
 
-        medicine.status = "Missed";
-        medicine.missedNotificationSent = true;
+          console.log("Medicine status updated to Missed");
 
-        await medicine.save();
-
-        console.log(
-          "Medicine status updated to Missed"
-        );
-
-        const notification =
-          await Notification.create({
-            patientId: medicine.patientId,
+          const notification = await Notification.create({
+            patientId: String(medicine.patientId),
             medicineId: medicine._id.toString(),
             title: "⚠️ Medicine Missed",
             body: `You missed your medicine: ${medicine.name}`,
             type: "Missed Medicine",
           });
 
-        console.log("Notification saved");
+          console.log("Patient notification saved");
 
-        // Firebase Notification
-        if (patient.fcmToken) {
-          await admin.messaging().send({
-            token: patient.fcmToken,
-
-            notification: {
-              title: "⚠️ Medicine Missed",
-              body: `You missed your medicine: ${medicine.name}`,
-            },
-
-            webpush: {
-              headers: {
-                Urgency: "high",
-              },
-              notification: {
-                title: "⚠️ Medicine Missed",
-                body: `You missed your medicine: ${medicine.name}`,
-                icon: "/vite.svg",
-                requireInteraction: true,
-              },
-              fcmOptions: {
-                link:
-                  "https://YOUR-NETLIFY-DOMAIN.netlify.app",
-              },
-            },
+          await sendPushNotification(patient, {
+            title: "⚠️ Medicine Missed",
+            body: `You missed your medicine: ${medicine.name}`,
           });
 
-          console.log(
-            "Firebase Missed Notification Sent"
+          // Delivered only to the patient and linked caregiver room members.
+          emitToPatient(
+            medicine.patientId,
+            "newNotification",
+            notification
           );
-        }
 
-        // Socket Notification
-        const io = getIO();
+          console.log("Private patient room notification emitted");
 
-        io.emit("newNotification", notification);
-
-        console.log(
-          "Socket Notification Emitted"
-        );
-
-        console.log(
-          `Missed notification sent to ${patient.email}`
-        );
-
-        // ==========================
-        // CAREGIVER NOTIFICATION
-        // ==========================
-
-        const link =
-          await PatientCaregiver.findOne({
+          const link = await PatientCaregiver.findOne({
             patientId: medicine.patientId,
           });
 
-        if (link) {
-          const caregiver =
-            await User.findById(
-              link.caregiverId
-            );
+          if (link) {
+            const caregiver = await User.findById(link.caregiverId);
 
-          if (caregiver) {
-            const caregiverNotification =
-              await Notification.create({
-                patientId: caregiver._id,
-                medicineId:
-                  medicine._id.toString(),
-                title:
-                  "⚠️ Patient Missed Medicine",
+            if (caregiver) {
+              // Caregiver gets a push notification. The in-app notification
+              // remains associated with the patient, not the caregiver.
+              await sendPushNotification(caregiver, {
+                title: "⚠️ Patient Missed Medicine",
                 body: `${patient.name} missed ${medicine.name}`,
-                type: "Caregiver Alert",
               });
 
-            console.log(
-              "Caregiver notification saved"
-            );
-
-            if (caregiver.fcmToken) {
-              await admin.messaging().send({
-                token: caregiver.fcmToken,
-
-                notification: {
-                  title:
-                    "⚠️ Patient Missed Medicine",
-                  body: `${patient.name} missed ${medicine.name}`,
-                },
-
-                webpush: {
-                  notification: {
-                    title:
-                      "⚠️ Patient Missed Medicine",
-                    body: `${patient.name} missed ${medicine.name}`,
-                    icon: "/vite.svg",
-                  },
-                  fcmOptions: {
-                    link:
-                      "https://YOUR-NETLIFY-DOMAIN.netlify.app",
-                  },
-                },
-              });
-
-              console.log(
-                "Caregiver Firebase Notification Sent"
-              );
+              console.log("Caregiver push notification processed");
             }
-
-            io.emit(
-              "newNotification",
-              caregiverNotification
-            );
-
-            console.log(
-              "Caregiver Socket Notification Emitted"
-            );
           }
+
+          console.log(`Missed notification processed for ${patient.email}`);
+        } catch (medicineError) {
+          console.error(
+            "Medicine processing error:",
+            medicine._id,
+            medicineError.message
+          );
         }
       }
 
       console.log("==============================\n");
-    } catch (err) {
-      console.log(err);
+    } catch (error) {
+      console.error("Missed medicine scheduler error:", error);
     }
   },
   {

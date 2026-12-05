@@ -1,8 +1,13 @@
+
 import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { FaHeart } from "react-icons/fa";
-import socket from "../services/socket";
+import socket, {
+  connectSocket,
+  disconnectSocket,
+} from "../services/socket";
+
 import {
   FaHome,
   FaPills,
@@ -11,47 +16,75 @@ import {
   FaBell,
 } from "react-icons/fa";
 
+const API = "https://mediguard-vgkt.onrender.com/api";
+
 export default function DashboardNavbar() {
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState(0);
 
   const handleLogout = () => {
-    // Clear all stored data
+    disconnectSocket();
     localStorage.clear();
-
-    // Redirect to login page
     navigate("/login");
   };
+
   const fetchUnreadCount = async () => {
-  try {
-    const patientId = localStorage.getItem("userId");
+    try {
+      const token = localStorage.getItem("token");
+      const user = JSON.parse(localStorage.getItem("user") || "{}");
 
-    const res = await axios.get(
-      ` https://mediguard-vgkt.onrender.com/api/notification/unread/${patientId}`
-    );
+      let patientId = user.id || localStorage.getItem("userId");
 
-    setUnreadCount(res.data.count);
-  } catch (err) {
-    console.log(err);
-  }
-};
-useEffect(() => {
-  fetchUnreadCount();
+      if (user.role === "caregiver") {
+        const selectedPatient = JSON.parse(
+          localStorage.getItem("selectedPatient") || "null"
+        );
 
-  const interval = setInterval(fetchUnreadCount, 5000);
+        patientId = selectedPatient?._id;
+      }
 
-  return () => clearInterval(interval);
-}, []);
+      if (!token || !patientId) {
+        setUnreadCount(0);
+        return;
+      }
 
-useEffect(() => {
-  socket.on("newNotification", () => {
-    fetchUnreadCount();
-  });
+      const res = await axios.get(
+        `${API}/notification/unread/${patientId}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
 
-  return () => {
-    socket.off("newNotification");
+      setUnreadCount(res.data.count);
+    } catch (err) {
+      console.error(
+        "Unread notification error:",
+        err.response?.data || err.message
+      );
+    }
   };
-}, []);
+
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+
+    connectSocket(token);
+    fetchUnreadCount();
+
+    const interval = setInterval(fetchUnreadCount, 5000);
+
+    const handleNewNotification = () => {
+      fetchUnreadCount();
+    };
+
+    socket.on("newNotification", handleNewNotification);
+
+    return () => {
+      clearInterval(interval);
+      socket.off("newNotification", handleNewNotification);
+    };
+  }, []);
 
   return (
     <nav className="dashboard-navbar">
@@ -87,18 +120,17 @@ useEffect(() => {
           <FaBell />
           <span>Alerts</span>
         </Link>
-       
-      <Link to="/notifications" className="notifications-link">
-  <FaBell />
-  <span>Notifications</span>
 
-  {unreadCount > 0 && (
-    <span className="notification-badge">
-      {unreadCount}
-    </span>
-  )}
-</Link>
-        
+        <Link to="/notifications" className="notifications-link">
+          <FaBell />
+          <span>Notifications</span>
+
+          {unreadCount > 0 && (
+            <span className="notification-badge">
+              {unreadCount}
+            </span>
+          )}
+        </Link>
       </div>
 
       <button
@@ -109,5 +141,4 @@ useEffect(() => {
       </button>
     </nav>
   );
-
 }
