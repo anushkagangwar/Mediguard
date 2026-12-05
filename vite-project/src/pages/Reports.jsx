@@ -1,73 +1,78 @@
 
-
 import { useEffect, useState } from "react";
 import axios from "axios";
 import DashboardNavbar from "../components/DashboardNavbar";
+
+const API = "https://mediguard-vgkt.onrender.com/api";
 
 export default function Reports() {
   const [medicines, setMedicines] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchMedicines();
-  }, []);
-const fetchMedicines = async () => {
-  try {
-    const user = JSON.parse(
-      localStorage.getItem("user")
-    );
+  const fetchMedicines = async () => {
+    try {
+      const user = JSON.parse(
+        localStorage.getItem("user") || "null"
+      );
 
-    if (!user) return;
+      const token = localStorage.getItem("token");
 
-    // ✅ Update overdue medicines first
-    await axios.put(
-      " https://mediguard-vgkt.onrender.com/api/medicine/check-missed"
-    );
+      if (!user || !token) {
+        setMedicines([]);
+        return;
+      }
 
-    // ✅ Then fetch medicines
-    // const res = await axios.get(
-    //    `http://localhost:5000/api/medicine/patient/${user.id}`
-    // );
-    let res;
+      const headers = {
+        Authorization: `Bearer ${token}`,
+      };
 
-if (user.role === "patient") {
-  res = await axios.get(
-    ` https://mediguard-vgkt.onrender.com/api/medicine/patient/${user.id}`
-  );
-} else {
-  res = await axios.get(
-    ` https://mediguard-vgkt.onrender.com/api/medicine/caregiver/${user.id}`
-  );
-}
+      let res;
 
-    const data = Array.isArray(res.data)
-      ? res.data
-      : [];
+      if (user.role === "patient") {
+        res = await axios.get(
+          `${API}/medicine/patient/${user.id}`,
+          { headers }
+        );
+      } else if (user.role === "caregiver") {
+        res = await axios.get(
+          `${API}/medicine/caregiver/${user.id}`,
+          { headers }
+        );
+      } else {
+        setMedicines([]);
+        return;
+      }
 
-    setMedicines(data);
+      setMedicines(
+        Array.isArray(res.data) ? res.data : []
+      );
+    } catch (err) {
+      console.error(
+        "Reports fetch error:",
+        err.response?.data || err.message
+      );
+      setMedicines([]);
     } finally {
       setLoading(false);
     }
   };
 
-  const medicineList = Array.isArray(medicines)
-    ? medicines
-    : [];
+  useEffect(() => {
+    fetchMedicines();
+  }, []);
 
-  const total = medicineList.length;
+  const total = medicines.length;
 
-  const taken = medicineList.filter(
+  const taken = medicines.filter(
     (m) => m.status === "Taken"
   ).length;
 
-  const missed = medicineList.filter(
+  const missed = medicines.filter(
     (m) => m.status === "Missed"
   ).length;
 
-  const pending = medicineList.filter(
-    (m) =>
-      !m.status ||
-      m.status === "Pending"
+  const pending = medicines.filter(
+    (m) => !m.status || m.status === "Pending"
   ).length;
 
   const adherence =
@@ -80,17 +85,14 @@ if (user.role === "patient") {
       <DashboardNavbar />
 
       <div className="reports-page">
-
         <div className="reports-header">
           <h1>Medication Reports</h1>
           <p>
-            Track your medicine adherence
-            and activity.
+            Track your medicine adherence and activity.
           </p>
         </div>
 
         <div className="report-cards">
-
           <div className="report-card">
             <h3>Total Medicines</h3>
             <span>{total}</span>
@@ -115,18 +117,15 @@ if (user.role === "patient") {
             <h3>Adherence</h3>
             <span>{adherence}%</span>
           </div>
-
         </div>
 
         <div className="activity-section">
-
           <h2>Recent Medicines</h2>
 
           {loading ? (
             <p>Loading medicines...</p>
-          ) : medicineList.length > 0 ? (
+          ) : medicines.length > 0 ? (
             <table className="reports-table">
-
               <thead>
                 <tr>
                   <th>Name</th>
@@ -137,53 +136,31 @@ if (user.role === "patient") {
               </thead>
 
               <tbody>
-                {medicineList.map(
-                  (medicine) => (
-                    <tr
-                      key={
-                        medicine._id
+                {medicines.map((medicine) => (
+                  <tr key={medicine._id}>
+                    <td>{medicine.name}</td>
+                    <td>{medicine.dosage}</td>
+                    <td>{medicine.time}</td>
+
+                    <td
+                      className={
+                        medicine.status === "Taken"
+                          ? "status-taken"
+                          : medicine.status === "Missed"
+                          ? "status-missed"
+                          : "status-pending"
                       }
                     >
-                      <td>
-                        {medicine.name}
-                      </td>
-
-                      <td>
-                        {medicine.dosage}
-                      </td>
-
-                      <td>
-                        {medicine.time}
-                      </td>
-
-                      <td
-                        className={
-                          medicine.status ===
-                          "Taken"
-                            ? "status-taken"
-                            : medicine.status ===
-                              "Missed"
-                            ? "status-missed"
-                            : "status-pending"
-                        }
-                      >
-                        {medicine.status ||
-                          "Pending"}
-                      </td>
-                    </tr>
-                  )
-                )}
+                      {medicine.status || "Pending"}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
-
             </table>
           ) : (
-            <p>
-              No report data available.
-            </p>
+            <p>No report data available.</p>
           )}
-
         </div>
-
       </div>
     </>
   );

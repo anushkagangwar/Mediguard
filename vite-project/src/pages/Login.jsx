@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 
+const API = "https://mediguard-vgkt.onrender.com/api";
+
 export default function Login() {
   const navigate = useNavigate();
 
@@ -14,70 +16,69 @@ export default function Login() {
     e.preventDefault();
 
     try {
-      const res = await axios.post(
-        " https://mediguard-vgkt.onrender.com/api/auth/login",
-        {
-          email,
-          password,
-        }
-      );
+      const res = await axios.post(`${API}/auth/login`, {
+        email,
+        password,
+      });
 
-      console.log(res.data);
+      const token = res.data.token;
+      const user = res.data.user;
 
-      localStorage.setItem(
-        "token",
-        res.data.token
-      );
+      localStorage.setItem("token", token);
+      localStorage.setItem("user", JSON.stringify(user));
+      localStorage.setItem("userId", user.id);
 
-      localStorage.setItem(
-        "user",
-        JSON.stringify(res.data.user)
-      );
+      const authHeaders = {
+        Authorization: `Bearer ${token}`,
+      };
 
-     localStorage.setItem(
-      "userId",
-         res.data.user.id
-           );
-
-      const fcmToken = await requestNotificationPermission();
-
-      console.log("FCM Token:", fcmToken);
-
+      // Request notification permission and save FCM token.
       try {
-  const response = await axios.post(
-    " https://mediguard-vgkt.onrender.com/api/notification/save-token",
-    {
-      email: res.data.user.email,
-      fcmToken,
-    }
-  );
+        const fcmToken = await requestNotificationPermission();
 
-  console.log("Save Token Response:", response.data);
-} catch (err) {
-  console.error("Save Token Error:", err.response?.data || err.message);
-}
+        if (fcmToken) {
+          await axios.post(
+            `${API}/notification/save-token`,
+            { fcmToken },
+            { headers: authHeaders }
+          );
+        }
+      } catch (err) {
+        console.error(
+          "Save Token Error:",
+          err.response?.data || err.message
+        );
+      }
 
-     alert("Login Successful");
+      // Fetch the linked patient for caregiver accounts.
+      if (user.role === "caregiver") {
+        try {
+          const patientRes = await axios.get(
+            `${API}/patient-caregiver/dashboard/${user.id}`,
+            { headers: authHeaders }
+          );
 
-if (res.data.user.role === "caregiver") {
+          localStorage.setItem(
+            "selectedPatient",
+            JSON.stringify(patientRes.data)
+          );
+        } catch (err) {
+          console.error(
+            "Fetch Linked Patient Error:",
+            err.response?.data || err.message
+          );
 
-  const patientRes = await axios.get(
-    ` https://mediguard-vgkt.onrender.com/api/patient-caregiver/dashboard/${res.data.user.id}`
-  );
+          localStorage.removeItem("selectedPatient");
+        }
+      } else {
+        localStorage.removeItem("selectedPatient");
+      }
 
-  localStorage.setItem(
-    "selectedPatient",
-    JSON.stringify(patientRes.data)
-  );
-
-}
-
-navigate("/dashboard");    
-
+      alert("Login Successful");
+      navigate("/dashboard");
     } catch (error) {
       alert(
-        error.response?.data?.message ||
-          "Login Failed"
+        error.response?.data?.message || "Login Failed"
       );
     }
   };
@@ -85,7 +86,6 @@ navigate("/dashboard");
   return (
     <div className="login-container">
       <div className="login-card">
-
         <h1>Welcome Back</h1>
 
         <p className="subtitle">
@@ -96,14 +96,11 @@ navigate("/dashboard");
           className="login-form"
           onSubmit={handleLogin}
         >
-
           <input
             type="email"
             placeholder="Email Address"
             value={email}
-            onChange={(e) =>
-              setEmail(e.target.value)
-            }
+            onChange={(e) => setEmail(e.target.value)}
             required
           />
 
@@ -111,9 +108,7 @@ navigate("/dashboard");
             type="password"
             placeholder="Password"
             value={password}
-            onChange={(e) =>
-              setPassword(e.target.value)
-            }
+            onChange={(e) => setPassword(e.target.value)}
             required
           />
 
@@ -123,16 +118,12 @@ navigate("/dashboard");
           >
             Sign In
           </button>
-
         </form>
 
         <p className="register-link">
           Don't have an account?{" "}
-          <Link to="/register">
-            Create Account
-          </Link>
+          <Link to="/register">Create Account</Link>
         </p>
-
       </div>
     </div>
   );

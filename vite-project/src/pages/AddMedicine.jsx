@@ -1,69 +1,70 @@
+
 import { useState, useEffect } from "react";
 import axios from "axios";
 import DashboardNavbar from "../components/DashboardNavbar";
 
+const API = "https://mediguard-vgkt.onrender.com/api/medicine";
+
+const initialForm = {
+  name: "",
+  dosage: "",
+  frequency: "Daily",
+  time: "",
+  startDate: "",
+  endDate: "",
+  notes: "",
+};
+
 export default function AddMedicines() {
-  const user = JSON.parse(
-    localStorage.getItem("user")
-  );
+  const user = JSON.parse(localStorage.getItem("user") || "null");
+  const token = localStorage.getItem("token");
 
-  const API =
-    " https://mediguard-vgkt.onrender.com/api/medicine";
+  const isPatient = user?.role === "patient";
+  const isCaregiver = user?.role === "caregiver";
 
-  const [showModal, setShowModal] =
-    useState(false);
+  const headers = {
+    Authorization: `Bearer ${token}`,
+  };
 
-  const [medicines, setMedicines] =
-    useState([]);
+  const [showModal, setShowModal] = useState(false);
+  const [medicines, setMedicines] = useState([]);
+  const [editId, setEditId] = useState(null);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [formData, setFormData] = useState(initialForm);
 
-  const [editId, setEditId] =
-    useState(null);
-
-  const [searchTerm, setSearchTerm] =
-    useState("");
-
-  const [formData, setFormData] =
-    useState({
-      name: "",
-      dosage: "",
-      frequency: "Daily",
-      time: "",
-      startDate: "",
-      endDate: "",
-      notes: "",
-    });
-
-  // FETCH MEDICINES OF LOGGED-IN PATIENT
   const fetchMedicines = async () => {
     try {
-      if (!user) return;
-
-      // const res = await axios.get(
-      //   `${API}/patient/${user.id}`
-      // );
+      if (!user || !token) {
+        setMedicines([]);
+        return;
+      }
 
       let res;
 
-if (user.role === "patient") {
-  res = await axios.get(
-    `${API}/patient/${user.id}`
-  );
-} else {
-  res = await axios.get(
-    `${API}/caregiver/${user.id}`
-  );
-}
+      if (isPatient) {
+        res = await axios.get(
+          `${API}/patient/${user.id}`,
+          { headers }
+        );
+      } else if (isCaregiver) {
+        res = await axios.get(
+          `${API}/caregiver/${user.id}`,
+          { headers }
+        );
+      } else {
+        setMedicines([]);
+        return;
+      }
 
       setMedicines(
-        Array.isArray(res.data)
-          ? res.data
-          : []
+        Array.isArray(res.data) ? res.data : []
       );
     } catch (err) {
       console.error(
         "Error fetching medicines:",
-        err
+        err.response?.data || err.message
       );
+      setMedicines([]);
     }
   };
 
@@ -72,155 +73,104 @@ if (user.role === "patient") {
   }, []);
 
   const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]:
-        e.target.value,
-    });
+    setFormData((prev) => ({
+      ...prev,
+      [e.target.name]: e.target.value,
+    }));
   };
 
-  // AUTO MISSED CHECK
-  useEffect(() => {
-    const interval =
-      setInterval(() => {
-        setMedicines((prev) =>
-          prev.map((medicine) => {
-            if (
-              medicine.status !==
-              "Pending"
-            )
-              return medicine;
-
-            const now = new Date();
-
-            const currentTime =
-              now
-                .getHours()
-                .toString()
-                .padStart(2, "0") +
-              ":" +
-              now
-                .getMinutes()
-                .toString()
-                .padStart(2, "0");
-
-            if (
-              medicine.time &&
-              currentTime >
-                medicine.time
-            ) {
-              return {
-                ...medicine,
-                status: "Missed",
-              };
-            }
-
-            return medicine;
-          })
-        );
-      }, 60000);
-
-    return () =>
-      clearInterval(interval);
-  }, []);
-
-  // SAVE / UPDATE
+  // ADD / UPDATE — PATIENT ONLY
   const handleSave = async () => {
+    if (!isPatient) return;
+
     try {
       if (
-        !formData.name ||
-        !formData.dosage ||
+        !formData.name.trim() ||
+        !formData.dosage.trim() ||
         !formData.time
       ) {
-        alert(
-          "Please fill all required fields"
-        );
+        alert("Please fill all required fields");
         return;
       }
 
       if (editId) {
         await axios.put(
           `${API}/${editId}`,
-          formData
+          formData,
+          { headers }
         );
       } else {
-        await axios.post(API, {
-          ...formData,
-          patientId: user.id,
-        });
+        await axios.post(
+          API,
+          formData,
+          { headers }
+        );
       }
 
       await fetchMedicines();
 
-      setFormData({
-        name: "",
-        dosage: "",
-        frequency: "Daily",
-        time: "",
-        startDate: "",
-        endDate: "",
-        notes: "",
-      });
-
+      setFormData({ ...initialForm });
       setEditId(null);
       setShowModal(false);
     } catch (err) {
       console.error(
         "Save error:",
-        err
+        err.response?.data || err.message
       );
-      alert("Save failed");
+      alert(
+        err.response?.data?.message || "Save failed"
+      );
     }
   };
 
-  // DELETE
-  const handleDelete = async (
-    id
-  ) => {
+  // DELETE — PATIENT ONLY
+  const handleDelete = async (id) => {
+    if (!isPatient) return;
+
     try {
-      await axios.delete(
-        `${API}/${id}`
-      );
-
-      fetchMedicines();
+      await axios.delete(`${API}/${id}`, { headers });
+      await fetchMedicines();
     } catch (err) {
-      console.error(err);
+      console.error(
+        "Delete error:",
+        err.response?.data || err.message
+      );
+      alert("Unable to delete medicine");
     }
   };
 
-  // MARK AS TAKEN
-  const markAsTaken = async (
-    id
-  ) => {
+  // MARK AS TAKEN — PATIENT ONLY
+  const markAsTaken = async (id) => {
+    if (!isPatient) return;
+
     try {
       await axios.put(
         `${API}/${id}`,
-        {
-          status: "Taken",
-        }
+        { status: "Taken" },
+        { headers }
       );
 
-      fetchMedicines();
+      await fetchMedicines();
     } catch (err) {
-      console.error(err);
+      console.error(
+        "Update status error:",
+        err.response?.data || err.message
+      );
+      alert("Unable to update medicine status");
     }
   };
 
-  // EDIT
-  const handleEdit = (
-    medicine
-  ) => {
+  const handleEdit = (medicine) => {
+    if (!isPatient) return;
+
     setFormData({
-      name: medicine.name,
-      dosage: medicine.dosage,
-      frequency:
-        medicine.frequency,
-      time: medicine.time,
-      startDate:
-        medicine.startDate,
-      endDate:
-        medicine.endDate,
-      notes: medicine.notes,
+      name: medicine.name || "",
+      dosage: medicine.dosage || "",
+      frequency: medicine.frequency || "Daily",
+      time: medicine.time || "",
+      startDate: medicine.startDate || "",
+      endDate: medicine.endDate || "",
+      notes: medicine.notes || "",
     });
 
     setEditId(medicine._id);
@@ -228,7 +178,9 @@ if (user.role === "patient") {
   };
 
   const filteredMedicines = medicines.filter((medicine) =>
-    medicine.name?.toLowerCase().includes(searchTerm.toLowerCase())
+    medicine.name?.toLowerCase().includes(
+      searchTerm.toLowerCase()
+    )
   );
 
   return (
@@ -236,29 +188,29 @@ if (user.role === "patient") {
       <DashboardNavbar />
 
       <div className="medicines-page">
-
         <div className="page-header">
           <h1>Medicines</h1>
 
-          <button
-            className="add-med-btn"
-            onClick={() => {
-              setEditId(null);
-              setFormData({
-                name: "",
-                dosage: "",
-                frequency: "Daily",
-                time: "",
-                startDate: "",
-                endDate: "",
-                notes: "",
-              });
-              setShowModal(true);
-            }}
-          >
-            + Add Medicine
-          </button>
+          {isPatient && (
+            <button
+              className="add-med-btn"
+              onClick={() => {
+                setEditId(null);
+                setFormData({ ...initialForm });
+                setShowModal(true);
+              }}
+            >
+              + Add Medicine
+            </button>
+          )}
         </div>
+
+        {isCaregiver && (
+          <p className="readonly-message">
+            You are viewing your linked patient's medicines.
+            Medicine management is available only to the patient.
+          </p>
+        )}
 
         <div className="search-box">
           <input
@@ -270,16 +222,21 @@ if (user.role === "patient") {
         </div>
 
         <div className="medicine-grid">
-
           {filteredMedicines.length === 0 ? (
             <div className="medicine-card">
               <h3>No Medicines Found</h3>
-              <p>Add a medicine or try a different search.</p>
+              <p>
+                {isPatient
+                  ? "Add a medicine or try a different search."
+                  : "No medicines are currently available."}
+              </p>
             </div>
           ) : (
             filteredMedicines.map((medicine) => (
-              <div key={medicine._id} className="medicine-card">
-
+              <div
+                key={medicine._id}
+                className="medicine-card"
+              >
                 <h3>{medicine.name}</h3>
 
                 <p>Dosage: {medicine.dosage}</p>
@@ -300,47 +257,45 @@ if (user.role === "patient") {
                   Status: {medicine.status || "Pending"}
                 </p>
 
-                <div className="medicine-actions">
+                {isPatient && (
+                  <div className="medicine-actions">
+                    <button
+                      className="edit-btn"
+                      onClick={() => handleEdit(medicine)}
+                    >
+                      Edit
+                    </button>
 
-                  <button
-                    className="edit-btn"
-                    onClick={() => handleEdit(medicine)}
-                  >
-                    Edit
-                  </button>
+                    <button
+                      className="taken-btn"
+                      disabled={medicine.status === "Taken"}
+                      onClick={() => markAsTaken(medicine._id)}
+                    >
+                      {medicine.status === "Taken"
+                        ? "Completed"
+                        : "Taken"}
+                    </button>
 
-                  <button
-                    className="taken-btn"
-                    disabled={medicine.status === "Taken"}
-                    onClick={() => markAsTaken(medicine._id)}
-                  >
-                    {medicine.status === "Taken"
-                      ? "Completed"
-                      : "Taken"}
-                  </button>
-
-                  <button
-                    className="delete-btn"
-                    onClick={() => handleDelete(medicine._id)}
-                  >
-                    Delete
-                  </button>
-
-                </div>
+                    <button
+                      className="delete-btn"
+                      onClick={() => handleDelete(medicine._id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                )}
               </div>
             ))
           )}
-
         </div>
 
-        {showModal && (
+        {showModal && isPatient && (
           <div className="modal-overlay">
-
             <div className="medicine-modal">
-
               <div className="modal-header">
-
-                <h2>{editId ? "Edit Medicine" : "Add Medicine"}</h2>
+                <h2>
+                  {editId ? "Edit Medicine" : "Add Medicine"}
+                </h2>
 
                 <button
                   className="close-btn"
@@ -351,11 +306,9 @@ if (user.role === "patient") {
                 >
                   ✕
                 </button>
-
               </div>
 
               <div className="modal-content">
-
                 <label>Name</label>
                 <input
                   name="name"
@@ -379,7 +332,6 @@ if (user.role === "patient") {
                 />
 
                 <div className="form-row">
-
                   <div>
                     <label>Start Date</label>
                     <input
@@ -399,7 +351,6 @@ if (user.role === "patient") {
                       onChange={handleChange}
                     />
                   </div>
-
                 </div>
 
                 <select
@@ -413,10 +364,12 @@ if (user.role === "patient") {
                 </select>
 
                 <div className="modal-buttons">
-
                   <button
                     className="cancel-btn"
-                    onClick={() => setShowModal(false)}
+                    onClick={() => {
+                      setShowModal(false);
+                      setEditId(null);
+                    }}
                   >
                     Cancel
                   </button>
@@ -427,16 +380,11 @@ if (user.role === "patient") {
                   >
                     {editId ? "Update" : "Save"}
                   </button>
-
                 </div>
-
               </div>
-
             </div>
-
           </div>
         )}
-
       </div>
     </>
   );

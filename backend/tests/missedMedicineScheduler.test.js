@@ -1,3 +1,4 @@
+
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const proxyquire = require("proxyquire")
@@ -24,33 +25,37 @@ function createScheduler({
         options = cronOptions;
       },
     },
+
     "../models/Medicine": {
       find: async () => [],
       ...medicine,
     },
+
     "../models/User": {
       findById: async () => null,
       findByIdAndUpdate: async () => null,
       ...user,
     },
+
     "../models/Notification": {
       create: async (data) => data,
       ...notification,
     },
+
     "../models/PatientCaregiver": {
       findOne: async () => null,
       ...patientCaregiver,
     },
+
     "../firebaseAdmin": {
       messaging: () => ({
         send: async () => "mock-message-id",
       }),
       ...admin,
     },
+
     "../socket": {
-      getIO: () => ({
-        emit: () => {},
-      }),
+      emitToPatient: () => {},
       ...socket,
     },
   });
@@ -66,8 +71,13 @@ function getCurrentISTMinutes() {
     hourCycle: "h23",
   }).formatToParts(new Date());
 
-  const hour = Number(parts.find(p => p.type === "hour").value);
-  const minute = Number(parts.find(p => p.type === "minute").value);
+  const hour = Number(
+    parts.find((p) => p.type === "hour").value
+  );
+
+  const minute = Number(
+    parts.find((p) => p.type === "minute").value
+  );
 
   return hour * 60 + minute;
 }
@@ -90,7 +100,10 @@ test("missed medicine scheduler registers every-minute cron job", () => {
 test("missed medicine scheduler uses Asia/Kolkata timezone", () => {
   const scheduler = createScheduler();
 
-  assert.equal(scheduler.options.timezone, "Asia/Kolkata");
+  assert.equal(
+    scheduler.options.timezone,
+    "Asia/Kolkata"
+  );
 });
 
 test("missed medicine scheduler handles database errors", async () => {
@@ -194,9 +207,7 @@ test("missed medicine scheduler skips medicines scheduled in the future", async 
 });
 
 test("missed medicine scheduler marks overdue medicine as missed", async (t) => {
-  const currentMinutes = getCurrentISTMinutes();
-
-  if (currentMinutes < 2) {
+  if (getCurrentISTMinutes() < 2) {
     t.skip("Cannot safely test previous minutes across midnight");
     return;
   }
@@ -233,21 +244,26 @@ test("missed medicine scheduler marks overdue medicine as missed", async (t) => 
       medicine: {
         find: async () => [medicine],
       },
+
       user: {
         findById: async () => patient,
       },
+
       notification: {
         create: async (data) => {
           createdNotifications.push(data);
+
           return {
             _id: "notification123",
             ...data,
           };
         },
       },
+
       patientCaregiver: {
         findOne: async () => null,
       },
+
       admin: {
         messaging: () => ({
           send: async (payload) => {
@@ -256,10 +272,9 @@ test("missed medicine scheduler marks overdue medicine as missed", async (t) => 
           },
         }),
       },
+
       socket: {
-        getIO: () => ({
-          emit: (...args) => emittedEvents.push(args),
-        }),
+        emitToPatient: (...args) => emittedEvents.push(args),
       },
     });
 
@@ -277,12 +292,14 @@ test("missed medicine scheduler marks overdue medicine as missed", async (t) => 
     assert.equal(sentPushes[0].token, "patient-token");
 
     assert.equal(emittedEvents.length, 1);
-    assert.equal(emittedEvents[0][0], "newNotification");
+    assert.equal(emittedEvents[0][0], "patient123");
+    assert.equal(emittedEvents[0][1], "newNotification");
   } finally {
     console.log = originalLog;
   }
 });
-test("missed scheduler sends caregiver notification", async (t) => {
+
+test("missed scheduler sends caregiver push when linked caregiver exists", async (t) => {
   if (getCurrentISTMinutes() < 2) {
     t.skip("Cannot safely test previous minutes across midnight");
     return;
@@ -321,45 +338,59 @@ test("missed scheduler sends caregiver notification", async (t) => {
       medicine: {
         find: async () => [medicine],
       },
+
       user: {
-        findById: async (id) =>
-          id === "patient123" ? patient : caregiver,
+        findById: async (id) => {
+          if (id === "patient123") return patient;
+          if (id === "caregiver123") return caregiver;
+          return null;
+        },
       },
+
       notification: {
         create: async (data) => {
           notifications.push(data);
           return data;
         },
       },
+
       patientCaregiver: {
         findOne: async () => ({
+          patientId: "patient123",
           caregiverId: "caregiver123",
         }),
       },
+
       admin: {
         messaging: () => ({
           send: async (payload) => {
             pushes.push(payload);
+            return "mock-message-id";
           },
         }),
       },
+
       socket: {
-        getIO: () => ({
-          emit: (...args) => events.push(args),
-        }),
+        emitToPatient: (...args) => events.push(args),
       },
     });
 
     await scheduler.run();
 
-    assert.equal(notifications.length, 2);
-    assert.equal(notifications[1].patientId, "caregiver123");
-    assert.equal(notifications[1].type, "Caregiver Alert");
+    // Only one notification record is stored for the patient.
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].patientId, "patient123");
+    assert.equal(notifications[0].type, "Missed Medicine");
 
+    // Both patient and caregiver receive push notifications.
     assert.equal(pushes.length, 2);
+    assert.equal(pushes[0].token, "patient-token");
     assert.equal(pushes[1].token, "caregiver-token");
 
-    assert.equal(events.length, 2);
+    // Real-time event goes to the patient's authorized room.
+    assert.equal(events.length, 1);
+    assert.equal(events[0][0], "patient123");
+    assert.equal(events[0][1], "newNotification");
   } finally {
     console.log = originalLog;
   }
@@ -399,16 +430,20 @@ test("missed scheduler clears invalid FCM token", async (t) => {
       medicine: {
         find: async () => [medicine],
       },
+
       user: {
         findById: async () => patient,
+
         findByIdAndUpdate: async (id, update) => {
           clearedUserId = id;
           clearedUpdate = update;
         },
       },
+
       patientCaregiver: {
         findOne: async () => null,
       },
+
       admin: {
         messaging: () => ({
           send: async () => {
@@ -418,16 +453,16 @@ test("missed scheduler clears invalid FCM token", async (t) => {
           },
         }),
       },
+
       socket: {
-        getIO: () => ({
-          emit: () => {},
-        }),
+        emitToPatient: () => {},
       },
     });
 
     await scheduler.run();
 
     assert.equal(clearedUserId, "patient123");
+
     assert.deepEqual(clearedUpdate, {
       $set: { fcmToken: "" },
     });

@@ -1,3 +1,4 @@
+
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const proxyquire = require("proxyquire")
@@ -57,9 +58,7 @@ function createScheduler({
     },
 
     "../socket": {
-      getIO: () => ({
-        emit: () => {},
-      }),
+      emitToPatient: () => {},
       ...socket,
     },
   });
@@ -209,9 +208,7 @@ test("medicine scheduler creates patient notification and sends push", async () 
       }),
     },
     socket: {
-      getIO: () => ({
-        emit: (...args) => emittedEvents.push(args),
-      }),
+      emitToPatient: (...args) => emittedEvents.push(args),
     },
   });
 
@@ -226,12 +223,14 @@ test("medicine scheduler creates patient notification and sends push", async () 
   assert.equal(sentPushes[0].token, "patient-token");
 
   assert.equal(emittedEvents.length, 1);
-  assert.equal(emittedEvents[0][0], "newNotification");
+  assert.equal(emittedEvents[0][0], "patient123");
+  assert.equal(emittedEvents[0][1], "newNotification");
 });
 
-test("medicine scheduler sends caregiver notification when linked caregiver exists", async () => {
+test("medicine scheduler sends caregiver push when linked caregiver exists", async () => {
   const createdNotifications = [];
   const sentPushes = [];
+  const emittedEvents = [];
 
   const medicine = {
     _id: "medicine123",
@@ -284,19 +283,27 @@ test("medicine scheduler sends caregiver notification when linked caregiver exis
         },
       }),
     },
+    socket: {
+      emitToPatient: (...args) => emittedEvents.push(args),
+    },
   });
 
   await scheduler.run();
 
-  assert.equal(createdNotifications.length, 2);
+  // Only one database notification belongs to the patient.
+  assert.equal(createdNotifications.length, 1);
+  assert.equal(createdNotifications[0].patientId, "patient123");
   assert.equal(createdNotifications[0].type, "Medicine Reminder");
-  assert.equal(createdNotifications[1].type, "Caregiver Alert");
 
-  assert.equal(createdNotifications[1].patientId, "caregiver123");
-  assert.match(createdNotifications[1].body, /Test Patient/);
-
+  // Patient and linked caregiver both receive push notifications.
   assert.equal(sentPushes.length, 2);
+  assert.equal(sentPushes[0].token, "patient-token");
   assert.equal(sentPushes[1].token, "caregiver-token");
+
+  // Shared notification is emitted to the patient's authorized room.
+  assert.equal(emittedEvents.length, 1);
+  assert.equal(emittedEvents[0][0], "patient123");
+  assert.equal(emittedEvents[0][1], "newNotification");
 });
 
 test("medicine scheduler skips notifications when patient does not exist", async () => {

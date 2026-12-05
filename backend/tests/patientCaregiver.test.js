@@ -1,22 +1,51 @@
+
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const request = require("supertest");
 const proxyquire = require("proxyquire").noCallThru();
 
-function createTestApp(userMock = {}, patientCaregiverMock = {}) {
+const PATIENT_ID = "507f1f77bcf86cd799439011";
+const CAREGIVER_ID = "507f1f77bcf86cd799439012";
+
+function createTestApp(
+  userMock = {},
+  patientCaregiverMock = {},
+  authenticatedUser = {
+    _id: PATIENT_ID,
+    role: "patient",
+  }
+) {
+  const User = {
+    findOne: async () => null,
+    ...userMock,
+  };
+
+  const PatientCaregiver = {
+    find: async () => [],
+    findOne: async () => null,
+    findOneAndUpdate: async () => null,
+    ...patientCaregiverMock,
+  };
+
   const controller = proxyquire(
     "../controllers/patientCaregiverController",
     {
-      "../models/User": userMock,
-      "../models/PatientCaregiver": patientCaregiverMock,
+      "../models/User": User,
+      "../models/PatientCaregiver": PatientCaregiver,
     }
   );
+
+  const authMiddleware = (req, res, next) => {
+    req.user = authenticatedUser;
+    next();
+  };
 
   const routes = proxyquire(
     "../routes/patientCaregiverRoutes",
     {
       "../controllers/patientCaregiverController": controller,
+      "../middleware/authMiddleware": authMiddleware,
     }
   );
 
@@ -27,13 +56,23 @@ function createTestApp(userMock = {}, patientCaregiverMock = {}) {
   return app;
 }
 
-test("POST /link successfully links a caregiver", async () => {
-  const caregiver = { _id: "caregiver123", role: "caregiver" };
+// POST LINK CAREGIVER
+
+test("POST /link successfully links authenticated patient to caregiver", async () => {
+  const caregiver = {
+    _id: CAREGIVER_ID,
+    role: "caregiver",
+  };
+
   const createdLink = {
     _id: "link123",
-    patientId: "patient123",
-    caregiverId: "caregiver123",
+    patientId: PATIENT_ID,
+    caregiverId: CAREGIVER_ID,
   };
+
+  let receivedQuery;
+  let receivedUpdate;
+  let receivedOptions;
 
   const app = createTestApp(
     {
@@ -46,11 +85,10 @@ test("POST /link successfully links a caregiver", async () => {
       },
     },
     {
-      create: async (data) => {
-        assert.deepEqual(data, {
-          patientId: "patient123",
-          caregiverId: "caregiver123",
-        });
+      findOneAndUpdate: async (query, update, options) => {
+        receivedQuery = query;
+        receivedUpdate = update;
+        receivedOptions = options;
         return createdLink;
       },
     }
@@ -59,29 +97,118 @@ test("POST /link successfully links a caregiver", async () => {
   const response = await request(app)
     .post("/api/patient-caregiver/link")
     .send({
-      patientId: "patient123",
+      patientId: "fake-patient-id",
       caregiverEmail: "caregiver@example.com",
     });
 
-  assert.equal(response.status, 201);
-  assert.deepEqual(response.body, createdLink);
+  assert.equal(response.status, 200);
+  assert.equal(
+    response.body.message,
+    "Caregiver linked successfully"
+  );
+
+  assert.deepEqual(receivedQuery, {
+    patientId: PATIENT_ID,
+    caregiverId: CAREGIVER_ID,
+  });
+
+  assert.deepEqual(receivedUpdate, {
+    $setOnInsert: {
+      patientId: PATIENT_ID,
+      caregiverId: CAREGIVER_ID,
+    },
+  });
+
+  assert.deepEqual(receivedOptions, {
+    upsert: true,
+    new: true,
+  });
+
+  assert.deepEqual(response.body.link, createdLink);
 });
 
-test("POST /link returns 404 when caregiver account is not found", async () => {
+test("POST /link normalizes caregiver email", async () => {
+  let receivedQuery;
+
   const app = createTestApp(
-    { findOne: async () => null },
-    { create: async () => assert.fail("Create should not run") }
+    {
+      findOne: async (query) => {
+        receivedQuery = query;
+        return { _id: CAREGIVER_ID, role: "caregiver" };
+      },
+    },
+    {
+      findOneAndUpdate: async () => ({
+        patientId: PATIENT_ID,
+        caregiverId: CAREGIVER_ID,
+      }),
+    }
   );
 
   const response = await request(app)
     .post("/api/patient-caregiver/link")
     .send({
-      patientId: "patient123",
+      caregiverEmail: "  CAREGIVER@EXAMPLE.COM ",
+    });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(receivedQuery, {
+    email: "caregiver@example.com",
+    role: "caregiver",
+  });
+});
+
+test("POST /link rejects missing caregiver email", async () => {
+  const app = createTestApp();
+
+  const response = await request(app)
+    .post("/api/patient-caregiver/link")
+    .send({});
+
+  assert.equal(response.status, 400);
+  assert.equal(
+    response.body.message,
+    "Caregiver email is required"
+  );
+});
+
+test("POST /link returns 404 when caregiver account is not found", async () => {
+  const app = createTestApp(
+    { findOne: async () => null },
+    {
+      findOneAndUpdate: async () => {
+        assert.fail("Link should not be created");
+      },
+    }
+  );
+
+  const response = await request(app)
+    .post("/api/patient-caregiver/link")
+    .send({
       caregiverEmail: "unknown@example.com",
     });
 
   assert.equal(response.status, 404);
   assert.equal(response.body.message, "Caregiver account not found");
+});
+
+test("POST /link rejects caregiver role", async () => {
+  const app = createTestApp(
+    {},
+    {},
+    {
+      _id: CAREGIVER_ID,
+      role: "caregiver",
+    }
+  );
+
+  const response = await request(app)
+    .post("/api/patient-caregiver/link")
+    .send({
+      caregiverEmail: "caregiver@example.com",
+    });
+
+  assert.equal(response.status, 403);
 });
 
 test("POST /link handles database errors", async () => {
@@ -94,102 +221,183 @@ test("POST /link handles database errors", async () => {
   const response = await request(app)
     .post("/api/patient-caregiver/link")
     .send({
-      patientId: "patient123",
       caregiverEmail: "caregiver@example.com",
     });
 
   assert.equal(response.status, 500);
-  assert.equal(response.body.message, "Caregiver lookup failed");
+  assert.equal(response.body.message, "Unable to link caregiver");
 });
 
-test("GET /caregiver/:caregiverId returns linked patients", async () => {
-  const links = [
-    { patientId: "patient1", caregiverId: "caregiver123" },
-    { patientId: "patient2", caregiverId: "caregiver123" },
-  ];
-
+test("POST /link handles link database errors", async () => {
   const app = createTestApp(
-    {},
     {
-      find: async (query) => {
-        assert.deepEqual(query, { caregiverId: "caregiver123" });
-        return links;
+      findOne: async () => ({
+        _id: CAREGIVER_ID,
+        role: "caregiver",
+      }),
+    },
+    {
+      findOneAndUpdate: async () => {
+        throw new Error("Link database failed");
       },
     }
   );
 
   const response = await request(app)
-    .get("/api/patient-caregiver/caregiver/caregiver123");
+    .post("/api/patient-caregiver/link")
+    .send({
+      caregiverEmail: "caregiver@example.com",
+    });
+
+  assert.equal(response.status, 500);
+  assert.equal(response.body.message, "Unable to link caregiver");
+});
+
+// GET LINKED PATIENTS
+
+test("GET /caregiver returns linked patients for authenticated caregiver", async () => {
+  const links = [
+    { patientId: "patient1", caregiverId: CAREGIVER_ID },
+    { patientId: "patient2", caregiverId: CAREGIVER_ID },
+  ];
+
+  let receivedQuery;
+
+  const app = createTestApp(
+    {},
+    {
+      find: async (query) => {
+        receivedQuery = query;
+        return links;
+      },
+    },
+    {
+      _id: CAREGIVER_ID,
+      role: "caregiver",
+    }
+  );
+
+  const response = await request(app)
+    .get("/api/patient-caregiver/caregiver/fake-caregiver-id");
 
   assert.equal(response.status, 200);
+  assert.deepEqual(receivedQuery, {
+    caregiverId: CAREGIVER_ID,
+  });
   assert.deepEqual(response.body, links);
 });
 
-test("GET /caregiver/:caregiverId handles database errors", async () => {
+test("GET /caregiver rejects patient role", async () => {
+  const app = createTestApp();
+
+  const response = await request(app)
+    .get("/api/patient-caregiver/caregiver/some-id");
+
+  assert.equal(response.status, 403);
+});
+
+test("GET /caregiver handles database errors", async () => {
   const app = createTestApp(
     {},
     {
       find: async () => {
         throw new Error("Links fetch failed");
       },
+    },
+    {
+      _id: CAREGIVER_ID,
+      role: "caregiver",
     }
   );
 
   const response = await request(app)
-    .get("/api/patient-caregiver/caregiver/caregiver123");
+    .get("/api/patient-caregiver/caregiver/some-id");
 
   assert.equal(response.status, 500);
-  assert.equal(response.body.message, "Links fetch failed");
+  assert.equal(
+    response.body.message,
+    "Unable to fetch linked patients"
+  );
 });
 
-test("GET /dashboard/:caregiverId returns populated patient", async () => {
+// GET DASHBOARD PATIENT
+
+test("GET /dashboard returns populated patient with safe fields", async () => {
   const patient = {
-    _id: "patient123",
+    _id: PATIENT_ID,
     name: "Test Patient",
     email: "patient@example.com",
+    role: "patient",
   };
+
+  let receivedQuery;
+  let populateField;
 
   const app = createTestApp(
     {},
     {
       findOne: (query) => {
-        assert.deepEqual(query, { caregiverId: "caregiver123" });
+        receivedQuery = query;
 
         return {
-          populate: async (field) => {
-            assert.equal(field, "patientId");
+          populate: async (field, projection) => {
+            populateField = { field, projection };
             return { patientId: patient };
           },
         };
       },
+    },
+    {
+      _id: CAREGIVER_ID,
+      role: "caregiver",
     }
   );
 
   const response = await request(app)
-    .get("/api/patient-caregiver/dashboard/caregiver123");
+    .get("/api/patient-caregiver/dashboard/fake-caregiver-id");
 
   assert.equal(response.status, 200);
+  assert.deepEqual(receivedQuery, {
+    caregiverId: CAREGIVER_ID,
+  });
+  assert.deepEqual(populateField, {
+    field: "patientId",
+    projection: "name email role",
+  });
   assert.deepEqual(response.body, patient);
 });
 
-test("GET /dashboard/:caregiverId returns 404 when no patient is linked", async () => {
+test("GET /dashboard rejects patient role", async () => {
+  const app = createTestApp();
+
+  const response = await request(app)
+    .get("/api/patient-caregiver/dashboard/some-id");
+
+  assert.equal(response.status, 403);
+});
+
+test("GET /dashboard returns 404 when no patient is linked", async () => {
   const app = createTestApp(
     {},
     {
       findOne: () => ({
         populate: async () => null,
       }),
+    },
+    {
+      _id: CAREGIVER_ID,
+      role: "caregiver",
     }
   );
 
   const response = await request(app)
-    .get("/api/patient-caregiver/dashboard/caregiver123");
+    .get("/api/patient-caregiver/dashboard/some-id");
 
   assert.equal(response.status, 404);
   assert.equal(response.body.message, "No linked patient found");
 });
 
-test("GET /dashboard/:caregiverId handles database errors", async () => {
+test("GET /dashboard handles database errors", async () => {
   const app = createTestApp(
     {},
     {
@@ -198,17 +406,26 @@ test("GET /dashboard/:caregiverId handles database errors", async () => {
           throw new Error("Dashboard lookup failed");
         },
       }),
+    },
+    {
+      _id: CAREGIVER_ID,
+      role: "caregiver",
     }
   );
 
   const response = await request(app)
-    .get("/api/patient-caregiver/dashboard/caregiver123");
+    .get("/api/patient-caregiver/dashboard/some-id");
 
   assert.equal(response.status, 500);
-  assert.equal(response.body.message, "Dashboard lookup failed");
+  assert.equal(
+    response.body.message,
+    "Unable to fetch dashboard patient"
+  );
 });
 
-test("GET /test confirms patient caregiver route is working", async () => {
+// TEST ROUTE
+
+test("GET /test confirms authenticated route is working", async () => {
   const app = createTestApp();
 
   const response = await request(app)

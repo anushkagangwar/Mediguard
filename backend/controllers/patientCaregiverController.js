@@ -1,35 +1,33 @@
 
-
-
 const User = require("../models/User");
-const PatientCaregiver = require(
-  "../models/PatientCaregiver"
-);
+const PatientCaregiver = require("../models/PatientCaregiver");
 
-
+// LINK CAREGIVER TO AUTHENTICATED PATIENT
 const linkCaregiver = async (req, res) => {
-  console.log("✅ linkCaregiver controller called");
   try {
-    console.log("BODY:", req.body);
+    if (!req.user || req.user.role !== "patient") {
+      return res.status(403).json({
+        message: "Only patients can link a caregiver",
+      });
+    }
 
-    const {
-      patientId,
-      caregiverEmail,
-    } = req.body;
+    const { caregiverEmail } = req.body;
 
-    console.log("EMAIL:", caregiverEmail);
+    if (
+      typeof caregiverEmail !== "string" ||
+      !caregiverEmail.trim()
+    ) {
+      return res.status(400).json({
+        message: "Caregiver email is required",
+      });
+    }
 
- console.log("Request Body:", req.body);
-console.log("Caregiver Email:", caregiverEmail);
+    const normalizedEmail = caregiverEmail.trim().toLowerCase();
 
     const caregiver = await User.findOne({
-      email: caregiverEmail,
+      email: normalizedEmail,
       role: "caregiver",
     });
-
-   
-
-    console.log("FOUND:", caregiver);
 
     if (!caregiver) {
       return res.status(404).json({
@@ -37,61 +35,87 @@ console.log("Caregiver Email:", caregiverEmail);
       });
     }
 
-    const link = await PatientCaregiver.create({
-      patientId,
-      caregiverId: caregiver._id,
+    const patientId = req.user._id;
+
+    // Upsert prevents duplicate patient-caregiver links.
+    const link = await PatientCaregiver.findOneAndUpdate(
+      {
+        patientId,
+        caregiverId: caregiver._id,
+      },
+      {
+        $setOnInsert: {
+          patientId,
+          caregiverId: caregiver._id,
+        },
+      },
+      {
+        upsert: true,
+        new: true,
+      }
+    );
+
+    return res.status(200).json({
+      message: "Caregiver linked successfully",
+      link,
     });
-
-    res.status(201).json(link);
-
   } catch (error) {
-    console.log("ERROR:", error);
+    console.error("Link caregiver error:", error.message);
 
-    res.status(500).json({
-      message: error.message,
+    return res.status(500).json({
+      message: "Unable to link caregiver",
     });
   }
 };
 
-// GET PATIENTS OF A CAREGIVER
-const getPatientsByCaregiver =
-  async (req, res) => {
-    try {
-      const links =
-        await PatientCaregiver.find({
-          caregiverId:
-            req.params.caregiverId,
-        });
-
-      res.json(links);
-    } catch (error) {
-      res.status(500).json({
-        message: error.message,
+// GET PATIENT LINKS FOR AUTHENTICATED CAREGIVER
+const getPatientsByCaregiver = async (req, res) => {
+  try {
+    if (!req.user || req.user.role !== "caregiver") {
+      return res.status(403).json({
+        message: "Only caregivers can access linked patients",
       });
     }
-  };
 
-  const getDashboardPatient = async (req, res) => {
+    const links = await PatientCaregiver.find({
+      caregiverId: req.user._id,
+    });
+
+    return res.status(200).json(links);
+  } catch (error) {
+    console.error("Get caregiver patients error:", error.message);
+
+    return res.status(500).json({
+      message: "Unable to fetch linked patients",
+    });
+  }
+};
+
+// GET DASHBOARD PATIENT FOR AUTHENTICATED CAREGIVER
+const getDashboardPatient = async (req, res) => {
   try {
-    const { caregiverId } = req.params;
+    if (!req.user || req.user.role !== "caregiver") {
+      return res.status(403).json({
+        message: "Only caregivers can access this dashboard",
+      });
+    }
 
     const link = await PatientCaregiver.findOne({
-      caregiverId,
-    }).populate("patientId");
+      caregiverId: req.user._id,
+    }).populate("patientId", "name email role");
 
-    if (!link) {
+    if (!link || !link.patientId) {
       return res.status(404).json({
         message: "No linked patient found",
       });
     }
 
-    res.json(link.patientId);
-
+    return res.status(200).json(link.patientId);
   } catch (error) {
-    console.log(error);
+    console.error("Get dashboard patient error:", error.message);
 
-    res.status(500).json({
-      message: error.message,
+    return res.status(500).json({
+      message: "Unable to fetch dashboard patient",
     });
   }
 };

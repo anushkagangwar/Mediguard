@@ -2,10 +2,27 @@ import { io } from "socket.io-client";
 
 const SOCKET_URL = "https://mediguard-vgkt.onrender.com";
 
-console.log("Socket URL:", JSON.stringify(SOCKET_URL));
-
 const socket = io(SOCKET_URL, {
+  autoConnect: false,
   transports: ["websocket", "polling"],
 });
+
+export const connectSocket = (token) => {
+  if (!token) return;
+
+  socket.auth = { token };
+
+  if (!socket.connected) {
+    socket.connect();
+  }
+};
+
+export const disconnectSocket = () => {
+  if (socket.connected) {
+    socket.disconnect();
+  }
+
+  socket.auth = {};
+};
 
 export default socket;
