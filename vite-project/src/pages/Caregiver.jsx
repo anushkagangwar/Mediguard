@@ -1,5 +1,5 @@
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import axios from "axios";
 import DashboardNavbar from "../components/DashboardNavbar";
 
@@ -18,11 +18,15 @@ export default function Caregiver() {
   const [isSaving, setIsSaving] = useState(false);
 
   const user = JSON.parse(localStorage.getItem("user") || "null");
+  const token = localStorage.getItem("token");
 
-  // Fetch saved caregiver details
-  const fetchCaregiver = async () => {
-    if (!user?.id) {
-      console.error("Patient ID not found in localStorage");
+  const authHeaders = {
+    Authorization: `Bearer ${token}`,
+  };
+
+  const fetchCaregiver = useCallback(async () => {
+    if (!user?.id || !token) {
+      console.error("User ID or authentication token missing.");
       return;
     }
 
@@ -30,7 +34,8 @@ export default function Caregiver() {
       setIsLoading(true);
 
       const response = await axios.get(
-        `${API_URL}/${user.id}`
+        `${API_URL}/${user.id}`,
+        { headers: authHeaders }
       );
 
       if (response.data) {
@@ -49,13 +54,12 @@ export default function Caregiver() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [user?.id, token]);
 
   useEffect(() => {
     fetchCaregiver();
-  }, []);
+  }, [fetchCaregiver]);
 
-  // Handle input changes
   const handleChange = (e) => {
     const { name, value } = e.target;
 
@@ -65,10 +69,9 @@ export default function Caregiver() {
     }));
   };
 
-  // Create or update caregiver
   const handleSave = async () => {
-    if (!user?.id) {
-      alert("Patient login information not found. Please login again.");
+    if (!user?.id || !token) {
+      alert("Login information missing. Please login again.");
       return;
     }
 
@@ -85,13 +88,17 @@ export default function Caregiver() {
     try {
       setIsSaving(true);
 
-      const response = await axios.post(API_URL, {
-        patientId: user.id,
-        name: caregiver.name.trim(),
-        relationship: caregiver.relationship.trim(),
-        phone: caregiver.phone.trim(),
-        email: caregiver.email.trim(),
-      });
+      const response = await axios.post(
+        API_URL,
+        {
+          patientId: user.id,
+          name: caregiver.name.trim(),
+          relationship: caregiver.relationship.trim(),
+          phone: caregiver.phone.trim(),
+          email: caregiver.email.trim(),
+        },
+        { headers: authHeaders }
+      );
 
       console.log("Caregiver save response:", response.data);
 
@@ -102,16 +109,17 @@ export default function Caregiver() {
 
       setIsEditing(false);
       await fetchCaregiver();
-
     } catch (error) {
-      console.error("Save caregiver error:", error);
-      console.error("Backend response:", error.response?.data);
+      console.error(
+        "Save caregiver error:",
+        error.response?.data || error.message
+      );
 
       alert(
         error.response?.data?.message ||
         error.response?.data?.error ||
         error.message ||
-        "Failed to save caregiver. Please try again."
+        "Failed to save caregiver."
       );
     } finally {
       setIsSaving(false);
