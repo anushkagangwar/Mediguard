@@ -203,6 +203,54 @@ Authorization is enforced by the backend. A patient can access their own medicat
 
 The deployed services may take a short time to respond after inactivity, depending on the hosting plan.
 
+## Testing & Quality Assurance
+
+MediGuard includes a comprehensive automated backend test suite using Node.js's built-in test runner, Supertest, and Proxyquire.
+
+### Test Coverage
+
+The test suite covers:
+
+- **Authentication:** JWT validation, login, registration, and protected routes.
+- **Medicine Management:** Medicine APIs, CRUD operations, and dose status handling.
+- **Caregiver Management:** Patient-caregiver linking, authorization, and access control.
+- **Notifications:** Notification APIs and delivery-related functionality.
+- **Medicine Scheduler:** Scheduled reminders and notification creation.
+- **Missed Medicine Scheduler:** Missed-dose detection and notification handling.
+- **Daily Reset Scheduler:** Daily medicine status reset functionality.
+- **Socket.IO:** Authenticated connections, room assignment, and targeted patient communication.
+
+### Latest Backend Coverage Report
+
+| Coverage Metric | Result |
+|---|---:|
+| Statement Coverage | **97.98%** |
+| Branch Coverage | **94.27%** |
+| Function Coverage | **91.03%** |
+
+### Testing Tools
+
+- Node.js Native Test Runner
+- Supertest
+- Proxyquire
+- Node.js Experimental Test Coverage
+
+### Run Tests
+
+```bash
+cd backend
+npm test
+```
+
+### Frontend Production Build
+
+```bash
+cd vite-project
+npm run build
+```
+
+The backend test suite and frontend production build help verify application functionality and deployment readiness.
+
 ## 🔮 Future Improvements
 
 - Expand accessibility support, including keyboard navigation and screen-reader testing.
